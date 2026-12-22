@@ -1,0 +1,50 @@
+name: Dev Containers Server
+
+on:
+  push:
+    branches: [ci/build-server]
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 10657844f7bc96975ee584aad73d95282536317f
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.5
+          no-cache: true
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libkrb5-dev libxkbfile-dev libsecret-1-dev rsync
+      - name: VS Code 1.151.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git clone --branch 1.151.0 --depth 1 https://github.com/microsoft/vscode upstream
+          cd upstream
+          npx -y pnpm@12.26.0 install
+          npx -y pnpm@12.26.0 run compile
+      - name: Build server
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          sed -i "s/if (os === 'linux') {/if (os === 'linux' \&\& !process.env.HOST_TOOLCHAIN) {/" port/tools/build/build-reh
+          HOST_TOOLCHAIN=1 port/tools/build/build-reh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: reh-linux-arm64
+          retention-days: 3
+          compression-level: 0
+          path: native/target/reh/dist/*.tar.gz
+          if-no-files-found: error
