@@ -1,0 +1,93 @@
+name: Dev Containers Build
+
+on:
+  push:
+    branches: [ci/build-dev-containers]
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: macos-26
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          macos-reference: true
+          save-rust-cache: false
+      - name: Build release binary
+        working-directory: native
+        run: cargo build --release -p app --locked
+      - name: Package
+        env:
+          REF: ${{ github.workspace }}/upstream
+          ARCH: arm64
+          STAGE_MACOS: '1'
+        run: port/tools/macos/package-app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: app-darwin-arm64
+          retention-days: 3
+          compression-level: 0
+          path: native/target/RSCode.app.zip
+          if-no-files-found: error
+
+  server:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.5
+          no-cache: true
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libkrb5-dev libxkbfile-dev libsecret-1-dev rsync
+      - name: VS Code 1.151.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git clone --branch 1.151.0 --depth 1 https://github.com/microsoft/vscode upstream
+          cd upstream
+          npx -y pnpm@12.26.0 install
+          npx -y pnpm@12.26.0 run compile
+      - name: Build server
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: port/tools/build/build-reh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: reh-linux-arm64
+          retention-days: 3
+          compression-level: 0
+          path: native/target/reh/dist/*.tar.gz
+          if-no-files-found: error
+
+  test:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          upstream-mode: tests
+          build-exthost: false
+          save-rust-cache: false
+      - name: Remote extension tests
+        working-directory: native
+        run: cargo test -p app --locked remote_extensions::
+      - name: Extension tests
+        run: bun test port/extensions/dev-containers
